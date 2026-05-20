@@ -360,11 +360,12 @@ st.markdown(
 # -----------------------------
 # 頁籤
 # -----------------------------
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "一覽總表",
     "ESG 與跨領域分析",
     "風險與技術指標",
-    "🏆 策略回測與 ETF 比較",
+    "策略回測與 ETF 比較",
+    "系統選股邏輯與解析"
 ])
 
 with tab1:
@@ -588,48 +589,64 @@ with tab3:
     st.dataframe(risk_table, use_container_width=True, hide_index=True)
 
 with tab4:
-    st.header(" AI 策略 vs 傳統 ESG ETF 實測")
-    st.markdown("本專題運用 **機器學習演算法** 整合 ESG 指標與市場資料，建立動態選股模型。此處將展示「AI+ESG 投資組合」與「大盤型 ESG ETF (如 00850.TW)」之**真實績效比較**。")
+    st.header(" 策略多維度實測：AI vs ESG vs AI+ESG vs 大盤")
+    st.markdown("本專題運用 **機器學習演算法** 整合 ESG 指標與市場資料，建立動態選股模型。此處將展示四種情境之**真實績效與成分股比較**。")
     
     import os
+    import json
     file_path = "ai_strategy_returns.csv"
+    comp_path = "strategy_components.json"
     
     if os.path.exists(file_path):
-        st.success("成功讀取真實 AI 策略回測數據。")
+        st.success("成功讀取真實策略回測數據。")
         try:
             ai_df = pd.read_csv(file_path)
             ai_df["Date"] = pd.to_datetime(ai_df["Date"])
+            
+            # 若為舊版檔案，提供向下相容或提示
+            has_pure_ai = "Pure_AI_Net_Value" in ai_df.columns
+            has_pure_esg = "Pure_ESG_Net_Value" in ai_df.columns
+            has_ai_esg = "AI_ESG_Net_Value" in ai_df.columns
+            
+            # 相容舊檔名
+            if "AI_Strategy_Net_Value" in ai_df.columns and not has_ai_esg:
+                ai_df = ai_df.rename(columns={"AI_Strategy_Net_Value": "AI_ESG_Net_Value"})
+                has_ai_esg = True
             
             # 取得 00850.TW 作為對標 ETF
             benchmark_ticker = "00850.TW"
             bm_df = get_price_data(benchmark_ticker, start_date, end_date)
             
             if not bm_df.empty:
-                # 正規化基準淨值為 1.0 起始
-                bm_df["Benchmark_Net_Value"] = bm_df["Close"] / bm_df["Close"].iloc[0]
-                
-                # 為了避免日期格式問題，將兩邊都轉為 datetime64[ns]
                 bm_df["Date"] = pd.to_datetime(bm_df["Date"])
                 
-                # 合併資料表
-                merged_df = pd.merge(ai_df, bm_df[["Date", "Benchmark_Net_Value"]], on="Date", how="inner")
+                # 先進行合併，確保大家有相同的日期交集
+                merged_df = pd.merge(ai_df, bm_df[["Date", "Close"]], on="Date", how="inner")
                 
                 if not merged_df.empty:
+                    # 統一用「交集後的第一天」作為基準 1.0 進行正規化
+                    merged_df["Benchmark_Net_Value"] = merged_df["Close"] / merged_df["Close"].iloc[0]
+                    if has_ai_esg:
+                        merged_df["AI_ESG_Net_Value"] = merged_df["AI_ESG_Net_Value"] / merged_df["AI_ESG_Net_Value"].iloc[0]
+                    if has_pure_ai:
+                        merged_df["Pure_AI_Net_Value"] = merged_df["Pure_AI_Net_Value"] / merged_df["Pure_AI_Net_Value"].iloc[0]
+                    if has_pure_esg:
+                        merged_df["Pure_ESG_Net_Value"] = merged_df["Pure_ESG_Net_Value"] / merged_df["Pure_ESG_Net_Value"].iloc[0]
+
                     # 繪製走勢圖
                     fig = go.Figure()
-                    fig.add_trace(go.Scatter(
-                        x=merged_df["Date"], y=merged_df["AI_Strategy_Net_Value"],
-                        mode='lines', name='AI+ESG 投資組合',
-                        line=dict(color='#e63946', width=2.5)
-                    ))
-                    fig.add_trace(go.Scatter(
-                        x=merged_df["Date"], y=merged_df["Benchmark_Net_Value"],
-                        mode='lines', name='00850.TW (大盤 ESG ETF)',
-                        line=dict(color='#457b9d', width=2.5)
-                    ))
+                    
+                    if has_ai_esg:
+                        fig.add_trace(go.Scatter(x=merged_df["Date"], y=merged_df["AI_ESG_Net_Value"], mode='lines', name='AI+ESG 投資組合', line=dict(color='#e63946', width=2.5)))
+                    if has_pure_ai:
+                        fig.add_trace(go.Scatter(x=merged_df["Date"], y=merged_df["Pure_AI_Net_Value"], mode='lines', name='單純AI選股', line=dict(color='#f4a261', width=2)))
+                    if has_pure_esg:
+                        fig.add_trace(go.Scatter(x=merged_df["Date"], y=merged_df["Pure_ESG_Net_Value"], mode='lines', name='單純ESG選股', line=dict(color='#2a9d8f', width=2)))
+                    
+                    fig.add_trace(go.Scatter(x=merged_df["Date"], y=merged_df["Benchmark_Net_Value"], mode='lines', name=f'{benchmark_ticker} (大盤)', line=dict(color='#457b9d', width=2.5)))
                     
                     fig.update_layout(
-                        title="AI 策略與 00850.TW 淨值走勢比較",
+                        title="多重策略與大盤淨值走勢比較",
                         xaxis_title="",
                         yaxis_title="淨值 (Net Value)",
                         hovermode="x unified",
@@ -639,27 +656,58 @@ with tab4:
                     )
                     fig.update_xaxes(showgrid=True, gridwidth=1, gridcolor='#f0f0f0')
                     fig.update_yaxes(showgrid=True, gridwidth=1, gridcolor='#f0f0f0')
-                    
                     st.plotly_chart(fig, use_container_width=True)
                     
-                    # 計算績效指標
+                    # 績效指標
                     def calc_perf(nv_series):
                         ret = nv_series.pct_change().dropna()
                         cum_ret = nv_series.iloc[-1] / nv_series.iloc[0] - 1
                         ann_vol = ret.std() * np.sqrt(252)
                         sharpe = 0 if ret.std() == 0 else ret.mean() / ret.std() * np.sqrt(252)
-                        return cum_ret * 100, ann_vol * 100, sharpe
+                        return f"{cum_ret * 100:.2f}%", f"{ann_vol * 100:.2f}%", f"{sharpe:.2f}"
                         
-                    ai_cum, ai_vol, ai_sharpe = calc_perf(merged_df["AI_Strategy_Net_Value"])
-                    bm_cum, bm_vol, bm_sharpe = calc_perf(merged_df["Benchmark_Net_Value"])
+                    perf_data = {"指標": ["累積報酬率 (%)", "年化波動率 (%)", "夏普值 (Sharpe)"]}
+                    
+                    if has_ai_esg:
+                        perf_data["AI+ESG 投資組合"] = calc_perf(merged_df["AI_ESG_Net_Value"])
+                    if has_pure_ai:
+                        perf_data["單純AI選股"] = calc_perf(merged_df["Pure_AI_Net_Value"])
+                    if has_pure_esg:
+                        perf_data["單純ESG選股"] = calc_perf(merged_df["Pure_ESG_Net_Value"])
+                        
+                    perf_data[f"{benchmark_ticker} (大盤)"] = calc_perf(merged_df["Benchmark_Net_Value"])
                     
                     st.subheader("績效指標對比")
-                    perf_df = pd.DataFrame({
-                        "指標": ["累積報酬率 (%)", "年化波動率 (%)", "夏普值 (Sharpe)"],
-                        "AI+ESG 投資組合": [f"{ai_cum:.2f}%", f"{ai_vol:.2f}%", f"{ai_sharpe:.2f}"],
-                        "00850.TW": [f"{bm_cum:.2f}%", f"{bm_vol:.2f}%", f"{bm_sharpe:.2f}"]
-                    })
+                    perf_df = pd.DataFrame(perf_data)
                     st.dataframe(perf_df, use_container_width=True, hide_index=True)
+                    
+                    # 顯示成分股與權重
+                    last_date = merged_df["Date"].max()
+                    month_str = f"{last_date.month}月份"
+                    st.subheader(f"{month_str} 最新成分股與權重配置")
+                    if os.path.exists(comp_path):
+                        with open(comp_path, "r", encoding="utf-8") as f:
+                            comps = json.load(f)
+                            
+                        c1, c2, c3 = st.columns(3)
+                        with c1:
+                            st.markdown("#### AI+ESG 選股")
+                            if "AI_ESG" in comps:
+                                comp_df = pd.DataFrame(list(comps["AI_ESG"].items()), columns=["股票代碼", "權重(%)"])
+                                st.dataframe(comp_df, hide_index=True, use_container_width=True)
+                        with c2:
+                            st.markdown("#### 單純 AI 選股")
+                            if "Pure_AI" in comps:
+                                comp_df = pd.DataFrame(list(comps["Pure_AI"].items()), columns=["股票代碼", "權重(%)"])
+                                st.dataframe(comp_df, hide_index=True, use_container_width=True)
+                        with c3:
+                            st.markdown("#### 單純 ESG 選股")
+                            if "Pure_ESG" in comps:
+                                comp_df = pd.DataFrame(list(comps["Pure_ESG"].items()), columns=["股票代碼", "權重(%)"])
+                                st.dataframe(comp_df, hide_index=True, use_container_width=True)
+                    else:
+                        st.info("尚未偵測到成分股資料 (`strategy_components.json`)，請重新執行 `generate_backtest.py` 產出最新成分股。")
+                    
                 else:
                     st.warning("⚠️ 檔案內的日期區間與目前選擇的日期無交集，請調整側邊欄日期。")
             else:
@@ -667,9 +715,43 @@ with tab4:
         except Exception as e:
             st.error(f"解析 CSV 或繪圖時發生錯誤: {e}")
     else:
-        st.warning("⚠️ **為求專題嚴謹，本系統已全面移除模擬亂數功能。**\n\n目前尚未偵測到您的真實 AI 策略回測數據 (`ai_strategy_returns.csv`)。請將您從 Python 跑出的真實回測淨值檔案放置於目錄下，系統將自動繪製對比圖表。")
-        
-        st.info("💡 **資料格式要求**：\n- 需包含 `Date` (日期) 欄位。\n- 需包含 `AI_Strategy_Net_Value` (AI策略淨值) 欄位。")
+        st.warning("⚠️ **為求專題嚴謹，本系統已全面移除模擬亂數功能。**\n\n目前尚未偵測到您的真實策略回測數據。請執行 `generate_backtest.py` 來產出實測數據與成分股檔案。")
+
+with tab5:
+    st.header(" 系統選股邏輯與模型解析")
+    st.markdown("""
+本專題的背後採用了量化投資業界標準的**「滾動式回測 (Rolling Backtest)」**與**「多因子模型 (Multi-factor Model)」**架構。以下是三種情境的選股邏輯解析：
+
+### 1. 單純 AI 選股邏輯 (Pure AI)
+這是完全不看 ESG、只專注於「財務動能與股價技術面」來追求利潤最大化的策略。
+*   **目標設定 (Label)**：AI 預測一檔股票「在未來一個月內，是否能創造大於 2% 的絕對報酬」。
+*   **特徵 (Features)**：
+    *   **近一月動能**：捕捉短期資金流向。
+    *   **近三月動能**：捕捉中期趨勢。
+    *   **20日年化波動率**：衡量股價的籌碼穩定度。
+    *   **均線乖離率**：判斷目前股價是否過熱或被低估。
+*   **機器學習模型**：使用擅長處理非線性特徵的 **XGBoost** 搭配 **Random Forest** 組成「集成模型 (Ensemble Model)」，透過平均兩者的預測機率，大幅提升預測的穩定度與準確率。
+*   **選股與權重配置**：每個月初，選出 **AI 預測上漲機率最高的 20 檔股票**，並採用**「高純度排名加權法 (Conviction Weighting)」**。給予第一名高達 30% 的重倉資金，前五名囊括近 70% 資金以集中火力捕捉大盤飆股，其餘名次則分配微小權重作為防禦性配置。
+
+### 2. 單純 ESG 選股邏輯 (Pure ESG)
+這是完全不看股價表現，只依照企業永續發展表現來投資的防禦型策略。
+*   **股票池建構 (Universe)**：系統會直接掃描本地端全市場 (1937 檔) 的 ESG 真實評等，將「全市場 ESG 最高分的前 50 檔」強勢納入動態股票池中。
+*   **選股與權重配置**：每個月初，不做任何財務指標運算，直接從股票池內挑選 **ESG 總分最高的 20 檔股票**，同樣採用排名加權法重倉前幾名。這代表了極致的被動 ESG 信仰投資。
+
+### 3. AI + ESG 雙效選股邏輯 (Blended Factor)
+這就是本專題的主軸：**「如何讓追求極致利潤的 AI，兼顧企業永續發展？」**
+*   **混合因子 (Blended Score) 機制**：
+    我們採用華爾街量化基金常用的作法，將 AI 找出的「Alpha (超額報酬訊號)」與「ESG 永續因子」融合。
+    *   公式：`總合分數 = (AI 預測上漲機率 × 70%) + (ESG 分數正規化權重 × 30%)`
+*   **選股動作**：每個月初，選出**「總合分數」最高的 20 檔股票**，並採用排名加權法分配資金。
+*   **實際效果**：在這個邏輯下，一檔 AI 預測極會漲但 ESG 極差的飆股可能會被降低權重甚至淘汰；而一檔 AI 預測會穩穩漲，且 ESG 表現極優的「資優生」，就會在加權後躍升為重倉股。這完美展示了如何在獲利與永續之間取得量化平衡。
+
+---
+
+### 實務回測設定
+1.  **無未來函數 (No Look-ahead Bias)**：AI 預測下個月的漲跌，只能使用當下的收盤價與財報資料。
+2.  **真實交易成本扣除**：每次「月初換股」時，系統都會自動計算實際換股周轉率，並扣除台灣股市真實的 **0.4425%** 單邊交易成本（含 0.3% 證交稅與 0.1425% 手續費）。這代表回測出來的淨值，是投資人真正能放進口袋的錢。
+    """)
 
 
 st.divider()
